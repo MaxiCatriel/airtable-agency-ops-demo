@@ -1,0 +1,279 @@
+{
+  "name": "01-intake-webhook-to-airtable",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "agency-intake",
+        "httpMethod": "POST",
+        "responseMode": "responseNode"
+      },
+      "id": "webhook-intake",
+      "name": "Webhook Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "language": "JavaScript",
+        "jsCode": "const payload = $json;\nconst required = ['client_name', 'project_name'];\nconst missing = required.filter((field) => !payload[field]);\nconst safeSlug = String(payload.project_name || 'project').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');\nreturn [{\n  json: {\n    ...payload,\n    is_valid: missing.length === 0,\n    missing,\n    client_external_key: payload.client_external_key || `client_${String(payload.client_name || 'new').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,\n    project_external_key: payload.project_external_key || `project_${safeSlug}`\n  }\n}];"
+      },
+      "id": "code-validate",
+      "name": "Code Validate Intake",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.is_valid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-valid",
+      "name": "IF Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        640,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Clients",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"records\": [\n    {\n      \"fields\": {\n        \"Name\": $json.client_name,\n        \"Industry\": $json.industry || \"Unknown\",\n        \"Primary Contact Email\": $json.client_email || \"ops@unknown.example\",\n        \"Status\": \"Onboarding\",\n        \"external_key\": $json.client_external_key\n      }\n    }\n  ]\n}"
+      },
+      "id": "http-create-client",
+      "name": "HTTP Create Client",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        860,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Projects",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"records\": [\n    {\n      \"fields\": {\n        \"Name\": $node[\"Code Validate Intake\"].json.project_name,\n        \"Client\": [$json.records[0].id],\n        \"Status\": \"Planning\",\n        \"Start Date\": $now.format('yyyy-MM-dd'),\n        \"Deadline\": $node[\"Code Validate Intake\"].json.deadline || $now.plus({days: 14}).format('yyyy-MM-dd'),\n        \"Budget\": Number($node[\"Code Validate Intake\"].json.budget || 0),\n        \"external_key\": $node[\"Code Validate Intake\"].json.project_external_key\n      }\n    }\n  ]\n}"
+      },
+      "id": "http-create-project",
+      "name": "HTTP Create Project",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "language": "JavaScript",
+        "jsCode": "const projectId = $json.records?.[0]?.id;\nif (!projectId) {\n  throw new Error('No project ID returned by Airtable');\n}\nconst source = $node['Code Validate Intake'].json;\nconst defaultTasks = source.initial_tasks || [\n  'Kickoff call',\n  'Requirements confirmation',\n  'Delivery timeline draft'\n];\nconst records = defaultTasks.map((taskName, idx) => ({\n  fields: {\n    Name: taskName,\n    Project: [projectId],\n    Status: 'Todo',\n    Priority: idx === 0 ? 'High' : 'Medium',\n    Deadline: $now.plus({days: idx + 2}).format('yyyy-MM-dd'),\n    Assignee: source.pm_email || 'pm@agency.demo',\n    external_key: `${source.project_external_key}_task_${idx + 1}`\n  }\n}));\nreturn [{ json: { records } }];"
+      },
+      "id": "code-build-tasks",
+      "name": "Code Build Initial Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={{$json}}"
+      },
+      "id": "http-create-tasks",
+      "name": "HTTP Create Initial Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, message: 'Intake processed', project: $node['Code Validate Intake'].json.project_name } }}"
+      },
+      "id": "respond-success",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1740,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: 'Invalid payload', missing: $json.missing } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "respond-invalid",
+      "name": "Respond Invalid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        860,
+        480
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Intake": {
+      "main": [
+        [
+          {
+            "node": "Code Validate Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Validate Intake": {
+      "main": [
+        [
+          {
+            "node": "IF Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid?": {
+      "main": [
+        [
+          {
+            "node": "HTTP Create Client",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Create Client": {
+      "main": [
+        [
+          {
+            "node": "HTTP Create Project",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Create Project": {
+      "main": [
+        [
+          {
+            "node": "Code Build Initial Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Build Initial Tasks": {
+      "main": [
+        [
+          {
+            "node": "HTTP Create Initial Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Create Initial Tasks": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "versionId": "1",
+  "id": "01"
+}

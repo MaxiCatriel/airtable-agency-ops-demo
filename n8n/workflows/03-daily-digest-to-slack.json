@@ -1,0 +1,193 @@
+{
+  "name": "03-daily-digest-to-slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule-daily",
+      "name": "Schedule Daily 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "OR({Status}='Blocked',{Status}='Todo',{Status}='In Progress')"
+            },
+            {
+              "name": "maxRecords",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "http-list-tasks",
+      "name": "HTTP List Open Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        420,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "language": "JavaScript",
+        "jsCode": "const records = $json.records || [];\nconst now = new Date();\nconst in48h = new Date(now.getTime() + 48 * 60 * 60 * 1000);\n\nlet blocked = 0;\nlet overdue = 0;\nlet upcoming = 0;\nconst highlights = [];\n\nfor (const record of records) {\n  const fields = record.fields || {};\n  const status = String(fields.Status || '').toLowerCase();\n  const deadlineRaw = fields.Deadline;\n  const deadline = deadlineRaw ? new Date(deadlineRaw) : null;\n\n  if (status === 'blocked') blocked += 1;\n\n  if (deadline && deadline < now && status !== 'done') {\n    overdue += 1;\n  }\n\n  if (deadline && deadline >= now && deadline <= in48h) {\n    upcoming += 1;\n  }\n\n  if (highlights.length < 8) {\n    highlights.push(`- ${fields.Name || 'Task'} | ${fields.Status || 'N/A'} | due ${deadlineRaw || 'N/A'}`);\n  }\n}\n\nconst has_alerts = blocked > 0 || overdue > 0 || upcoming > 0;\nconst text = [\n  '*Daily Agency Ops Digest*',\n  `Blocked: ${blocked}`,\n  `Overdue: ${overdue}`,\n  `Due next 48h: ${upcoming}`,\n  '',\n  'Top tasks:',\n  ...highlights\n].join('\\n');\n\nreturn [{ json: { has_alerts, text } }];"
+      },
+      "id": "code-build-digest",
+      "name": "Code Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        650,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.has_alerts}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-alerts",
+      "name": "IF Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_WEBHOOK_URL}}",
+        "sendBody": true,
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"text\": $json.text\n}"
+      },
+      "id": "http-send-slack",
+      "name": "HTTP Send Digest to Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "info",
+              "value": "No alerts for today."
+            }
+          ]
+        }
+      },
+      "id": "set-no-alerts",
+      "name": "Set No Alerts",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1120,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Daily 08:00": {
+      "main": [
+        [
+          {
+            "node": "HTTP List Open Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP List Open Tasks": {
+      "main": [
+        [
+          {
+            "node": "Code Build Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Build Digest": {
+      "main": [
+        [
+          {
+            "node": "IF Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Alerts?": {
+      "main": [
+        [
+          {
+            "node": "HTTP Send Digest to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set No Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "versionId": "1",
+  "id": "03"
+}

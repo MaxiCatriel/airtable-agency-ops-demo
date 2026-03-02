@@ -1,0 +1,237 @@
+{
+  "name": "02-approval-notify",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "schedule-poll",
+      "name": "Schedule Poll",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Deliverables",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "AND({Status}='Pending approval', NOT({notification_sent_at}))"
+            },
+            {
+              "name": "maxRecords",
+              "value": "20"
+            }
+          ]
+        }
+      },
+      "id": "http-list-pending",
+      "name": "HTTP List Pending Deliverables",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "language": "JavaScript",
+        "jsCode": "const records = $json.records || [];\nif (records.length === 0) {\n  return [{ json: { has_records: false } }];\n}\nreturn records.map((record) => ({\n  json: {\n    has_records: true,\n    record_id: record.id,\n    deliverable_name: record.fields?.Name || 'Unnamed deliverable',\n    due_date: record.fields?.['Due Date'] || null,\n    project_ref: record.fields?.Project || []\n  }\n}));"
+      },
+      "id": "code-split",
+      "name": "Code Split Deliverables",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        650,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.has_records}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-any",
+      "name": "IF Any Pending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        860,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_WEBHOOK_URL}}",
+        "sendBody": true,
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"text\": `Deliverable pending approval: ${$json.deliverable_name} | Due: ${$json.due_date || 'N/A'} | record_id: ${$json.record_id}`\n}"
+      },
+      "id": "http-notify-slack",
+      "name": "HTTP Notify Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        180
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Deliverables/{{$node['Code Split Deliverables'].json.record_id}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.AIRTABLE_PAT}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"fields\": {\n    \"notification_sent_at\": $now.toISO()\n  }\n}"
+      },
+      "id": "http-mark-sent",
+      "name": "HTTP Mark notification_sent_at",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "info",
+              "value": "No pending deliverables."
+            }
+          ]
+        }
+      },
+      "id": "set-noop",
+      "name": "Set No Pending",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1080,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Poll": {
+      "main": [
+        [
+          {
+            "node": "HTTP List Pending Deliverables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP List Pending Deliverables": {
+      "main": [
+        [
+          {
+            "node": "Code Split Deliverables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Split Deliverables": {
+      "main": [
+        [
+          {
+            "node": "IF Any Pending?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Any Pending?": {
+      "main": [
+        [
+          {
+            "node": "HTTP Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set No Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Notify Slack": {
+      "main": [
+        [
+          {
+            "node": "HTTP Mark notification_sent_at",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "versionId": "1",
+  "id": "02"
+}
